@@ -12,7 +12,7 @@ The code is organized by chapter, with each folder containing:
 ## Requirements
 
 ```bash
-uv sync --extra full
+uv sync --all-extras
 ```
 
 For GPU benchmarks, you'll need an NVIDIA GPU with CUDA support.
