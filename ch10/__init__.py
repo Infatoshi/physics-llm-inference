@@ -9,13 +9,13 @@ This chapter covers:
 - Benchmarking and metrics
 """
 
-from .api_types import (
+from .api_design import (
     ChatCompletionRequest,
     ChatCompletionResponse,
     ChatMessage,
     UsageStats,
 )
-from .benchmark import (
+from .benchmark_ch10 import (
     BenchmarkConfig,
     BenchmarkResult,
     run_benchmark,
@@ -25,7 +25,16 @@ from .engine import (
     GenerationResult,
     InferenceEngine,
 )
-from .tokenizer_pool import (
+from .fastapi_server import (
+    InferenceServer,
+    RateLimiter,
+    ServerMetrics,
+)
+from .integration import (
+    LLMServer,
+    ServerConfig,
+)
+from .tokenizer_workers import (
     TokenizerPool,
     TokenizerWorker,
 )
@@ -43,4 +52,9 @@ __all__ = [
     "BenchmarkConfig",
     "BenchmarkResult",
     "run_benchmark",
+    "InferenceServer",
+    "RateLimiter",
+    "ServerMetrics",
+    "LLMServer",
+    "ServerConfig",
 ]

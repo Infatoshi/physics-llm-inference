@@ -1,7 +1,6 @@
-
 import pytest
 
-from .api_types import (
+from .api_design import (
     ChatCompletionChunk,
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -10,7 +9,7 @@ from .api_types import (
     StreamDelta,
     UsageStats,
 )
-from .benchmark import (
+from .benchmark_ch10 import (
     BenchmarkConfig,
     BenchmarkResult,
     percentile,
@@ -22,7 +21,17 @@ from .engine import (
     GenerationResult,
     InferenceEngine,
 )
-from .tokenizer_pool import (
+from .fastapi_server import (
+    InferenceServer,
+    RateLimiter,
+    ServerMetrics,
+    validate_request,
+)
+from .integration import (
+    LLMServer,
+    ServerConfig,
+)
+from .tokenizer_workers import (
     TokenizerPool,
     TokenizerWorker,
 )
@@ -239,6 +248,99 @@ class TestInferenceEngine:
 
         stats = engine.get_stats()
         assert stats["total_requests"] == 1
+
+
+class TestRateLimiter:
+    def test_allows_under_limit(self):
+        limiter = RateLimiter(max_requests_per_minute=5)
+        for _ in range(5):
+            assert limiter.allow("client-1")
+
+    def test_blocks_over_limit(self):
+        limiter = RateLimiter(max_requests_per_minute=2)
+        assert limiter.allow("client-1")
+        assert limiter.allow("client-1")
+        assert not limiter.allow("client-1")
+
+    def test_separate_clients(self):
+        limiter = RateLimiter(max_requests_per_minute=1)
+        assert limiter.allow("client-1")
+        assert limiter.allow("client-2")
+        assert not limiter.allow("client-1")
+
+
+class TestServerMetrics:
+    def test_record_request(self):
+        metrics = ServerMetrics()
+        metrics.record_request()
+        assert metrics.total_requests == 1
+        assert metrics.active_requests == 1
+
+    def test_complete_request(self):
+        metrics = ServerMetrics()
+        metrics.record_request()
+        metrics.complete_request(prompt_tokens=10, completion_tokens=20)
+        assert metrics.active_requests == 0
+        assert metrics.total_tokens_generated == 20
+
+    def test_snapshot(self):
+        metrics = ServerMetrics()
+        metrics.record_request()
+        snap = metrics.snapshot()
+        assert snap["total_requests"] == 1
+        assert "uptime_seconds" in snap
+
+
+class TestValidateRequest:
+    def test_valid_request(self):
+        request = ChatCompletionRequest(
+            model="test",
+            messages=[ChatMessage(role="user", content="Hello")],
+        )
+        assert validate_request(request) is None
+
+    def test_empty_messages(self):
+        request = ChatCompletionRequest(model="test", messages=[])
+        assert validate_request(request) is not None
+
+    def test_bad_temperature(self):
+        request = ChatCompletionRequest(
+            model="test",
+            messages=[ChatMessage(role="user", content="Hi")],
+            temperature=5.0,
+        )
+        assert "temperature" in validate_request(request)
+
+
+class TestInferenceServer:
+    def test_creation(self):
+        config = EngineConfig(vocab_size=100)
+        engine = InferenceEngine(config)
+        server = InferenceServer(engine)
+        assert server.engine == engine
+
+
+class TestLLMServer:
+    def test_creation(self):
+        config = ServerConfig(vocab_size=100)
+        server = LLMServer(config)
+        assert server.config == config
+
+    def test_start_stop(self):
+        config = ServerConfig(vocab_size=100)
+        server = LLMServer(config)
+        server.start()
+        assert server.running
+        server.stop()
+        assert not server.running
+
+    def test_status(self):
+        config = ServerConfig(vocab_size=100)
+        server = LLMServer(config)
+        status = server.get_status()
+        assert "running" in status
+        assert "engine_stats" in status
+        assert "tokenizer_stats" in status
 
 
 class TestBenchmarkConfig:
