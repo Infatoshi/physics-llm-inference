@@ -26,7 +26,7 @@ dev = [
 full = [
     "triton>=2.1",
     "transformers>=4.35",
-    "flashinfer",
+    "flashinfer-python",
 ]
 
 [build-system]
