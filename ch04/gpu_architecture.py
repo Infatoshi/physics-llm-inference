@@ -91,6 +91,22 @@ def get_gpu_spec(device: torch.device | None = None) -> GPUSpec | None:
         if spec_name in name:
             return spec
 
+    shared_memory_per_sm = getattr(
+        props,
+        "max_shared_memory_per_multiprocessor",
+        props.shared_memory_per_multiprocessor,
+    )
+    shared_memory_per_block = getattr(
+        props,
+        "max_shared_memory_per_block",
+        props.shared_memory_per_block,
+    )
+    l2_cache_size = getattr(
+        props,
+        "l2_cache_size",
+        getattr(props, "L2_cache_size", 0),
+    )
+
     return GPUSpec(
         name=name,
         compute_capability=(props.major, props.minor),
@@ -98,10 +114,10 @@ def get_gpu_spec(device: torch.device | None = None) -> GPUSpec | None:
         max_threads_per_sm=props.max_threads_per_multi_processor,
         max_threads_per_block=props.max_threads_per_block,
         warp_size=props.warp_size,
-        shared_memory_per_sm_kb=props.max_shared_memory_per_multiprocessor // 1024,
-        shared_memory_per_block_kb=props.max_shared_memory_per_block // 1024,
+        shared_memory_per_sm_kb=shared_memory_per_sm // 1024,
+        shared_memory_per_block_kb=shared_memory_per_block // 1024,
         registers_per_sm=props.regs_per_multiprocessor,
-        l2_cache_mb=props.l2_cache_size / 1024 / 1024,
+        l2_cache_mb=l2_cache_size / 1024 / 1024,
         memory_gb=props.total_memory / 1024 / 1024 / 1024,
         memory_bandwidth_gbps=0.0,
         peak_fp16_tflops=0.0,

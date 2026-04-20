@@ -1,4 +1,3 @@
-import asyncio
 import threading
 import time
 from dataclasses import dataclass
@@ -10,7 +9,7 @@ from .api_design import (
     ChatCompletionResponse,
 )
 from .engine import EngineConfig, GenerationRequest, InferenceEngine
-from .fastapi_server import InferenceServer, RateLimiter, ServerMetrics
+from .fastapi_server import InferenceServer, RateLimiter
 from .tokenizer_workers import TokenizerPool
 
 
@@ -21,9 +20,12 @@ class ServerConfig:
     max_batch_size: int = 256
     max_tokens_per_batch: int = 4096
     max_seq_len: int = 4096
+    num_layers: int = 32
+    num_heads: int = 32
     tokenizer_workers: int = 4
     vocab_size: int = 32000
     hidden_dim: int = 4096
+    kv_cache_device: str = "cpu"
     rate_limit_rpm: int = 60
     host: str = "0.0.0.0"
     port: int = 8000
@@ -37,8 +39,14 @@ class LLMServer:
         engine_config = EngineConfig(
             max_batch_size=config.max_batch_size,
             max_seq_len=config.max_seq_len,
+            max_total_tokens=config.max_tokens_per_batch,
             vocab_size=config.vocab_size,
             hidden_dim=config.hidden_dim,
+            block_size=config.block_size,
+            num_layers=config.num_layers,
+            num_heads=config.num_heads,
+            kv_cache_dtype=config.dtype,
+            kv_cache_device=config.kv_cache_device,
         )
         self.engine = InferenceEngine(engine_config)
 
@@ -85,7 +93,7 @@ class LLMServer:
         prompt_tokens = self.tokenizer_pool.tokenize(prompt_text)
 
         gen_request = GenerationRequest(
-            request_id=self.engine.next_request_id,
+            request_id=self.engine.allocate_request_id(),
             prompt_tokens=prompt_tokens,
             max_tokens=request.max_tokens,
             temperature=request.temperature,
@@ -107,8 +115,10 @@ class LLMServer:
             "running": self.running,
             "config": {
                 "max_batch_size": self.config.max_batch_size,
+                "max_tokens_per_batch": self.config.max_tokens_per_batch,
                 "max_seq_len": self.config.max_seq_len,
                 "vocab_size": self.config.vocab_size,
+                "block_size": self.config.block_size,
                 "tokenizer_workers": self.config.tokenizer_workers,
                 "rate_limit_rpm": self.config.rate_limit_rpm,
             },
@@ -168,13 +178,13 @@ if __name__ == "__main__":
     )
 
     server = LLMServer(config)
-    print(f"Server created with config:")
+    print("Server created with config:")
     print(f"  max_batch_size: {config.max_batch_size}")
     print(f"  tokenizer_workers: {config.tokenizer_workers}")
     print(f"  vocab_size: {config.vocab_size}")
 
     server.start()
-    print(f"\nServer started, engine thread running")
+    print("\nServer started, engine thread running")
 
     status = server.get_status()
     print(f"Status: running={status['running']}")
@@ -182,4 +192,4 @@ if __name__ == "__main__":
     print(f"Tokenizer stats: {status['tokenizer_stats']}")
 
     server.stop()
-    print(f"\nServer stopped")
+    print("\nServer stopped")

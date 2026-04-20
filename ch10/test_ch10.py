@@ -1,4 +1,7 @@
 import pytest
+import torch
+
+from ch07.paged_memory import PagedKVCache
 
 from .api_design import (
     ChatCompletionChunk,
@@ -16,6 +19,7 @@ from .benchmark_ch10 import (
     run_benchmark,
 )
 from .engine import (
+    ContinuousBatchingScheduler,
     EngineConfig,
     GenerationRequest,
     GenerationResult,
@@ -180,6 +184,8 @@ class TestEngineConfig:
         config = EngineConfig()
         assert config.max_batch_size == 32
         assert config.vocab_size == 32000
+        assert config.block_size == 16
+        assert config.kv_cache_device == "cpu"
 
 
 class TestGenerationRequest:
@@ -212,6 +218,8 @@ class TestInferenceEngine:
         config = EngineConfig()
         engine = InferenceEngine(config)
         assert engine.config == config
+        assert isinstance(engine.scheduler, ContinuousBatchingScheduler)
+        assert isinstance(engine.kv_cache, PagedKVCache)
 
     def test_submit_request(self):
         config = EngineConfig()
@@ -234,6 +242,31 @@ class TestInferenceEngine:
         assert result.request_id == 0
         assert result.completion_tokens <= 5
         assert result.prompt_tokens == 3
+
+    def test_generate_releases_paged_kv_cache_blocks(self):
+        config = EngineConfig(
+            max_total_tokens=16,
+            block_size=4,
+            hidden_dim=64,
+            num_heads=8,
+            num_layers=2,
+            kv_cache_device="cpu",
+        )
+        engine = InferenceEngine(config)
+        free_before = engine.kv_cache.get_num_free_blocks()
+
+        request = GenerationRequest(
+            request_id=0,
+            prompt_tokens=[1, 2, 3],
+            max_tokens=3,
+        )
+        result = engine.generate(request)
+        stats = engine.get_stats()
+
+        assert result.completion_tokens == 3
+        assert engine.kv_cache.get_num_free_blocks() == free_before
+        assert stats["scheduler_running"] == 0
+        assert stats["kv_cache_utilization"] == pytest.approx(0.0)
 
     def test_stats(self):
         config = EngineConfig(vocab_size=100)
@@ -325,6 +358,8 @@ class TestLLMServer:
         config = ServerConfig(vocab_size=100)
         server = LLMServer(config)
         assert server.config == config
+        assert isinstance(server.engine.scheduler, ContinuousBatchingScheduler)
+        assert isinstance(server.engine.kv_cache, PagedKVCache)
 
     def test_start_stop(self):
         config = ServerConfig(vocab_size=100)
@@ -341,6 +376,24 @@ class TestLLMServer:
         assert "running" in status
         assert "engine_stats" in status
         assert "tokenizer_stats" in status
+
+    def test_config_propagates_batching_and_cache_settings(self):
+        config = ServerConfig(
+            vocab_size=100,
+            block_size=8,
+            max_tokens_per_batch=64,
+            num_layers=4,
+            num_heads=8,
+            dtype=torch.float32,
+            kv_cache_device="cpu",
+        )
+        server = LLMServer(config)
+
+        assert server.engine.config.max_total_tokens == 64
+        assert server.engine.kv_cache.block_size == 8
+        assert server.engine.kv_cache.num_layers == 4
+        assert server.engine.kv_cache.dtype == torch.float32
+        assert server.engine.scheduler.config.max_tokens_per_batch == 64
 
 
 class TestBenchmarkConfig:

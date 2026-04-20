@@ -158,7 +158,7 @@ def benchmark_graph_vs_eager(
 
     graph = torch.cuda.CUDAGraph()
     with torch.cuda.graph(graph):
-        static_output = model_fn(static_input)
+        model_fn(static_input)
 
     for _ in range(warmup):
         static_input.copy_(x)

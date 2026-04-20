@@ -6,6 +6,13 @@ from queue import Queue
 
 import torch
 
+from ch07.paged_memory import PagedKVCache
+from ch07.scheduler import Scheduler, SchedulerConfig
+
+
+class ContinuousBatchingScheduler(Scheduler):
+    """Book-facing scheduler name used by the chapter 10 engine."""
+
 
 @dataclass
 class EngineConfig:
@@ -14,6 +21,11 @@ class EngineConfig:
     max_total_tokens: int = 32768
     vocab_size: int = 32000
     hidden_dim: int = 4096
+    block_size: int = 16
+    num_layers: int = 32
+    num_heads: int = 32
+    kv_cache_dtype: torch.dtype = torch.float16
+    kv_cache_device: str = "cpu"
 
 
 @dataclass
@@ -49,8 +61,28 @@ class InferenceEngine:
         config: EngineConfig,
         model_fn: Callable | None = None,
     ):
+        if config.hidden_dim % config.num_heads != 0:
+            raise ValueError(
+                "hidden_dim must be divisible by num_heads for the KV cache"
+            )
+
         self.config = config
         self.model_fn = model_fn
+        self.scheduler = ContinuousBatchingScheduler(
+            SchedulerConfig(
+                max_running_requests=config.max_batch_size,
+                max_tokens_per_batch=config.max_total_tokens,
+            )
+        )
+        self.kv_cache = PagedKVCache(
+            num_blocks=max(1, (config.max_total_tokens + config.block_size - 1) // config.block_size),
+            block_size=config.block_size,
+            num_layers=config.num_layers,
+            num_heads=config.num_heads,
+            head_dim=config.hidden_dim // config.num_heads,
+            dtype=config.kv_cache_dtype,
+            device=config.kv_cache_device,
+        )
 
         self.pending_queue: Queue = Queue()
         self.results: dict[int, GenerationResult] = {}
@@ -77,10 +109,7 @@ class InferenceEngine:
         top_p: float = 1.0,
         stop_token_ids: list[int] | None = None,
     ) -> int:
-        with self.lock:
-            request_id = self.next_request_id
-            self.next_request_id += 1
-
+        request_id = self.allocate_request_id()
         request = GenerationRequest(
             request_id=request_id,
             prompt_tokens=prompt_tokens,
@@ -91,6 +120,12 @@ class InferenceEngine:
         )
 
         self.pending_queue.put(request)
+        return request_id
+
+    def allocate_request_id(self) -> int:
+        with self.lock:
+            request_id = self.next_request_id
+            self.next_request_id += 1
         return request_id
 
     def _sample_token(
@@ -114,27 +149,84 @@ class InferenceEngine:
 
         return torch.multinomial(probs, 1).item()
 
+    def _remove_waiting_request(self, request_id: int) -> None:
+        self.scheduler.waiting = [
+            req for req in self.scheduler.waiting if req.request_id != request_id
+        ]
+
+    def _admit_request(self, request: GenerationRequest) -> None:
+        if len(request.prompt_tokens) > self.config.max_total_tokens:
+            raise RuntimeError(
+                "Prompt length exceeds scheduler capacity for a single request"
+            )
+
+        self.scheduler.add_request(
+            request_id=request.request_id,
+            prompt_len=len(request.prompt_tokens),
+            max_tokens=request.max_tokens,
+        )
+        self.scheduler.schedule()
+
+        if request.request_id not in self.scheduler.running:
+            self._remove_waiting_request(request.request_id)
+            raise RuntimeError(
+                f"Request {request.request_id} could not be admitted to the scheduler"
+            )
+
+    def _generate_tokens(
+        self,
+        request: GenerationRequest,
+    ) -> Iterator[int]:
+        model_fn = self.model_fn or self._dummy_model
+        tokens = torch.tensor([request.prompt_tokens], dtype=torch.long)
+        cache_allocated = False
+
+        self._admit_request(request)
+
+        try:
+            self.kv_cache.allocate_blocks(request.request_id, len(request.prompt_tokens))
+            cache_allocated = True
+
+            for _ in range(request.max_tokens):
+                logits = model_fn(tokens)
+                next_token = self._sample_token(
+                    logits[0, -1] if logits.dim() == 3 else logits[0],
+                    request.temperature,
+                    request.top_p,
+                )
+
+                self.kv_cache.extend_blocks(request.request_id, 1)
+                self.scheduler.update(
+                    finished_ids=set(),
+                    generated_tokens={request.request_id: 1},
+                )
+                yield next_token
+
+                if next_token in request.stop_token_ids:
+                    return
+
+                tokens = torch.cat(
+                    [
+                        tokens,
+                        torch.tensor([[next_token]], dtype=tokens.dtype),
+                    ],
+                    dim=1,
+                )
+        finally:
+            self.scheduler.update(finished_ids={request.request_id}, generated_tokens={})
+            if cache_allocated:
+                self.kv_cache.free_blocks_for_request(request.request_id)
+
     def generate(
         self,
         request: GenerationRequest,
     ) -> GenerationResult:
         start_time = time.perf_counter()
         first_token_time = None
-
-        model_fn = self.model_fn or self._dummy_model
         output_tokens = []
+        finish_reason = "length"
 
-        tokens = torch.tensor([request.prompt_tokens])
-
-        for i in range(request.max_tokens):
-            logits = model_fn(tokens)
-
-            next_token = self._sample_token(
-                logits[0, -1] if logits.dim() == 3 else logits[0],
-                request.temperature,
-                request.top_p,
-            )
-
+        for next_token in self._generate_tokens(request):
             if first_token_time is None:
                 first_token_time = time.perf_counter()
 
@@ -143,13 +235,6 @@ class InferenceEngine:
             if next_token in request.stop_token_ids:
                 finish_reason = "stop"
                 break
-
-            tokens = torch.cat([
-                tokens,
-                torch.tensor([[next_token]])
-            ], dim=1)
-        else:
-            finish_reason = "length"
 
         end_time = time.perf_counter()
 
@@ -174,33 +259,14 @@ class InferenceEngine:
         self,
         request: GenerationRequest,
     ) -> Iterator[int]:
-        model_fn = self.model_fn or self._dummy_model
-
-        tokens = torch.tensor([request.prompt_tokens])
-
-        for i in range(request.max_tokens):
-            logits = model_fn(tokens)
-
-            next_token = self._sample_token(
-                logits[0, -1] if logits.dim() == 3 else logits[0],
-                request.temperature,
-                request.top_p,
-            )
-
+        for next_token in self._generate_tokens(request):
             yield next_token
-
-            if next_token in request.stop_token_ids:
-                break
-
-            tokens = torch.cat([
-                tokens,
-                torch.tensor([[next_token]])
-            ], dim=1)
 
     def get_stats(self) -> dict:
         with self.lock:
             avg_time = self.total_time_ms / self.total_requests if self.total_requests > 0 else 0
             throughput = self.total_tokens_generated / (self.total_time_ms / 1000) if self.total_time_ms > 0 else 0
+            kv_cache_stats = self.kv_cache.get_memory_usage()
 
             return {
                 "total_requests": self.total_requests,
@@ -208,6 +274,10 @@ class InferenceEngine:
                 "total_time_ms": self.total_time_ms,
                 "avg_latency_ms": avg_time,
                 "throughput_tokens_per_sec": throughput,
+                "scheduler_running": self.scheduler.get_running_count(),
+                "scheduler_waiting": self.scheduler.get_waiting_count(),
+                "kv_cache_free_blocks": kv_cache_stats["free_blocks"],
+                "kv_cache_utilization": kv_cache_stats["utilization"],
             }
 
 
@@ -217,8 +287,8 @@ Inference Engine Design
 
 The engine orchestrates all components:
   - Model execution
-  - KV cache management
-  - Scheduling
+  - PagedKVCache management
+  - ContinuousBatchingScheduler admission
   - Tokenization
 
 Request lifecycle:
@@ -248,7 +318,7 @@ Streaming:
 
 Batched generation:
   - Multiple requests in single forward pass
-  - Continuous batching for efficiency
+  - ContinuousBatchingScheduler keeps the batch full
   - Different sequences at different stages
 """
 

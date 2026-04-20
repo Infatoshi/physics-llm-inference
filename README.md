@@ -16,6 +16,7 @@ uv sync --extra full
 ```
 
 For GPU benchmarks, you'll need an NVIDIA GPU with CUDA support.
+FlashInfer is not required for this companion repo.
 
 ## Structure
 
@@ -29,7 +30,7 @@ ch06/   FlashAttention (online softmax, tiled attention)
 ch07/   Continuous Batching (Orca, radix cache, paged memory)
 ch08/   Advanced Scheduling (chunked prefill, CUDA graphs)
 ch09/   Mixture of Experts (MoE routing, expert caching)
-ch10/   Production Server (FastAPI, tokenizer pool, benchmarks)
+ch10/   Production Server (FastAPI, tokenizer pool, paged KV cache, scheduling)
 ```
 
 ## Quick Start
@@ -47,6 +48,9 @@ from ch03 import benchmark_gemv, benchmark_gemm
 
 # Chapter 7: Continuous batching
 from ch07 import ContinuousBatcher, RadixCache
+
+# Chapter 10: Production engine wiring
+from ch10 import ContinuousBatchingScheduler, InferenceEngine, PagedKVCache
 ```
 
 ## Running Tests

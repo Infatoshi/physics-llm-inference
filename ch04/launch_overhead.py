@@ -29,7 +29,7 @@ def measure_kernel_launch_overhead(
     torch.cuda.synchronize()
     start = time.perf_counter()
     for _ in range(num_kernels):
-        z = torch.add(x, y)
+        torch.add(x, y)
     torch.cuda.synchronize()
     total_time = time.perf_counter() - start
 
@@ -45,7 +45,7 @@ def measure_kernel_launch_overhead(
 
     torch.cuda.synchronize()
     start = time.perf_counter()
-    big_z = torch.add(big_x, big_y)
+    torch.add(big_x, big_y)
     torch.cuda.synchronize()
     single_kernel_time = time.perf_counter() - start
     work_time_us = single_kernel_time * 1e6
@@ -82,7 +82,7 @@ def compare_many_small_vs_one_large(
         torch.cuda.synchronize()
         start = time.perf_counter()
         for _ in range(num_ops):
-            z = torch.add(x_small, y_small)
+            torch.add(x_small, y_small)
         torch.cuda.synchronize()
         many_small_time = (time.perf_counter() - start) * 1e6
 
@@ -95,7 +95,7 @@ def compare_many_small_vs_one_large(
 
         torch.cuda.synchronize()
         start = time.perf_counter()
-        z_large = torch.add(x_large, y_large)
+        torch.add(x_large, y_large)
         torch.cuda.synchronize()
         one_large_time = (time.perf_counter() - start) * 1e6
 
@@ -129,7 +129,7 @@ def demonstrate_fused_vs_unfused(
     for _ in range(100):
         h1 = x @ w1.T
         h2 = torch.relu(h1)
-        h3 = h2 @ w2.T
+        h2 @ w2.T
     torch.cuda.synchronize()
     unfused_time = (time.perf_counter() - start) * 1e6 / 100
 
@@ -138,7 +138,7 @@ def demonstrate_fused_vs_unfused(
     for _ in range(100):
         h1 = x @ w1.T
         h2 = torch.relu_(h1)
-        h3 = h2 @ w2.T
+        h2 @ w2.T
     torch.cuda.synchronize()
     partially_fused_time = (time.perf_counter() - start) * 1e6 / 100
 

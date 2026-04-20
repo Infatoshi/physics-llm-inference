@@ -1,5 +1,4 @@
 import asyncio
-import json
 import threading
 import time
 import uuid
@@ -9,8 +8,6 @@ from dataclasses import dataclass, field
 from .api_design import (
     ChatCompletionChunk,
     ChatCompletionRequest,
-    ChatCompletionResponse,
-    ChatMessage,
     StreamChoice,
     StreamDelta,
 )

@@ -9,6 +9,8 @@ This chapter covers:
 - Benchmarking and metrics
 """
 
+from ch07.paged_memory import PagedKVCache
+
 from .api_design import (
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -21,6 +23,7 @@ from .benchmark_ch10 import (
     run_benchmark,
 )
 from .engine import (
+    ContinuousBatchingScheduler,
     EngineConfig,
     GenerationResult,
     InferenceEngine,
@@ -49,6 +52,8 @@ __all__ = [
     "InferenceEngine",
     "EngineConfig",
     "GenerationResult",
+    "ContinuousBatchingScheduler",
+    "PagedKVCache",
     "BenchmarkConfig",
     "BenchmarkResult",
     "run_benchmark",

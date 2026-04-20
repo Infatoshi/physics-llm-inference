@@ -30,7 +30,6 @@ def online_softmax_with_output(
     v: torch.Tensor,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     n = x.shape[-1]
-    d_v = v.shape[-1]
 
     m = x[..., 0].clone()
     d = torch.ones_like(m)

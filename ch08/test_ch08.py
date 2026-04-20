@@ -186,7 +186,7 @@ class TestCUDAGraph:
 class TestOverlapScheduler:
     def test_overlap_config_defaults(self):
         config = OverlapConfig()
-        assert config.enable_prefetch == True
+        assert config.enable_prefetch
         assert config.prefetch_blocks == 2
 
     def test_schedule_compute(self):
