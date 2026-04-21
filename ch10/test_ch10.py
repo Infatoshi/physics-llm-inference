@@ -35,6 +35,10 @@ from .integration import (
     LLMServer,
     ServerConfig,
 )
+from .model_loader import (
+    LoadedModel,
+    load_model,
+)
 from .tokenizer_workers import (
     TokenizerPool,
     TokenizerWorker,
@@ -213,6 +217,21 @@ class TestGenerationResult:
         assert result.tokens_per_second == 50.0
 
 
+class TestModelLoader:
+    def test_load_model(self):
+        model = load_model(
+            "demo-model",
+            torch.float32,
+            vocab_size=100,
+        )
+        logits = model(torch.tensor([[1, 2, 3]], dtype=torch.long))
+
+        assert isinstance(model, LoadedModel)
+        assert model.model_path == "demo-model"
+        assert model.dtype == torch.float32
+        assert logits.shape == (1, 100)
+
+
 class TestInferenceEngine:
     def test_engine_creation(self):
         config = EngineConfig()
@@ -356,10 +375,18 @@ class TestInferenceServer:
 class TestLLMServer:
     def test_creation(self):
         config = ServerConfig(vocab_size=100)
-        server = LLMServer(config)
+        server = LLMServer("demo-model", config)
         assert server.config == config
+        assert server.model_path == "demo-model"
+        assert server.model.model_path == "demo-model"
+        assert server.engine.model_fn is server.model
         assert isinstance(server.engine.scheduler, ContinuousBatchingScheduler)
         assert isinstance(server.engine.kv_cache, PagedKVCache)
+
+    def test_creation_backwards_compatible(self):
+        config = ServerConfig(vocab_size=100)
+        server = LLMServer(config)
+        assert server.model_path == "demo-model"
 
     def test_start_stop(self):
         config = ServerConfig(vocab_size=100)

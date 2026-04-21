@@ -37,6 +37,10 @@ from .integration import (
     LLMServer,
     ServerConfig,
 )
+from .model_loader import (
+    LoadedModel,
+    load_model,
+)
 from .tokenizer_workers import (
     TokenizerPool,
     TokenizerWorker,
@@ -62,4 +66,6 @@ __all__ = [
     "ServerMetrics",
     "LLMServer",
     "ServerConfig",
+    "LoadedModel",
+    "load_model",
 ]

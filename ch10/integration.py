@@ -10,6 +10,7 @@ from .api_design import (
 )
 from .engine import EngineConfig, GenerationRequest, InferenceEngine
 from .fastapi_server import InferenceServer, RateLimiter
+from .model_loader import load_model
 from .tokenizer_workers import TokenizerPool
 
 
@@ -32,9 +33,27 @@ class ServerConfig:
 
 
 class LLMServer:
-    def __init__(self, config: ServerConfig):
+    def __init__(
+        self,
+        model_path: str | ServerConfig,
+        config: ServerConfig | None = None,
+    ):
+        if isinstance(model_path, ServerConfig):
+            config = model_path
+            model_path = "demo-model"
+        elif config is None:
+            raise TypeError("LLMServer requires a ServerConfig instance")
+
+        assert config is not None
+
+        self.model_path = model_path
         self.config = config
         self.running = False
+        self.model = load_model(
+            model_path,
+            config.dtype,
+            vocab_size=config.vocab_size,
+        )
 
         engine_config = EngineConfig(
             max_batch_size=config.max_batch_size,
@@ -48,7 +67,7 @@ class LLMServer:
             kv_cache_dtype=config.dtype,
             kv_cache_device=config.kv_cache_device,
         )
-        self.engine = InferenceEngine(engine_config)
+        self.engine = InferenceEngine(engine_config, model_fn=self.model)
 
         self.tokenizer_pool = TokenizerPool(
             num_workers=config.tokenizer_workers,
@@ -133,11 +152,12 @@ def explain_integration() -> str:
 LLM Server Integration
 
 Components wired together:
-  1. InferenceEngine: runs model forward passes
-  2. TokenizerPool: parallel text-to-token conversion
-  3. InferenceServer: async HTTP handling
-  4. RateLimiter: per-client request throttling
-  5. ServerMetrics: monitoring and observability
+  1. load_model: creates the chapter's demo model callable
+  2. InferenceEngine: runs model forward passes
+  3. TokenizerPool: parallel text-to-token conversion
+  4. InferenceServer: async HTTP handling
+  5. RateLimiter: per-client request throttling
+  6. ServerMetrics: monitoring and observability
 
 Startup sequence:
   1. Load model onto GPU
@@ -177,7 +197,7 @@ if __name__ == "__main__":
         tokenizer_workers=2,
     )
 
-    server = LLMServer(config)
+    server = LLMServer("book-demo", config)
     print("Server created with config:")
     print(f"  max_batch_size: {config.max_batch_size}")
     print(f"  tokenizer_workers: {config.tokenizer_workers}")
